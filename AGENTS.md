@@ -27,6 +27,7 @@ Shared state API + Discord interactions endpoint for all personal projects. One 
 |---|---|---|
 | `personal-generic-server-api-key` | `API_KEY` | Bearer token for all `/state/*` routes. Create with `printf '%s'` (NOT `echo`/`print()` with a trailing newline — a trailing `\n` in the secret will never match a Bearer header sent without one; bit us once already) |
 | `personal-generic-server-discord-public-key` | `DISCORD_PUBLIC_KEY` | Hex-encoded Ed25519 public key from Discord Developer Portal → your app → General Information → Public Key |
+| `personal-generic-server-github-dispatch-token` | `GITHUB_DISPATCH_TOKEN` | GitHub fine-grained PAT, scoped to **only** `ma5638/automations-collections`, with **Actions: Read and write** repo permission — nothing else. Used by `/more-news` to call `POST /repos/ma5638/automations-collections/actions/workflows/claude-briefing.yml/dispatches`. Create at github.com/settings/personal-access-tokens/new; deliberately separate from any PAT used for `git push`/`gh`, so it can be revoked without affecting anything else |
 
 **Secrets resolve to env vars once, at revision creation — not dynamically.** Adding a new secret version does nothing to already-running revisions. After rotating a secret, you must force a new revision:
 
@@ -93,14 +94,15 @@ printf '%s' "$(openssl rand -hex 32)" | gcloud secrets create personal-generic-s
   --data-file=- --project=$PROJECT
 printf '%s' "<hex-encoded discord public key from the Discord Developer Portal>" \
   | gcloud secrets create personal-generic-server-discord-public-key --data-file=- --project=$PROJECT
+printf '%s' "<github fine-grained PAT, ma5638/automations-collections only, Actions: Read and write>" \
+  | gcloud secrets create personal-generic-server-github-dispatch-token --data-file=- --project=$PROJECT
 
-# 7. Let the runtime SA read both secrets
-gcloud secrets add-iam-policy-binding personal-generic-server-api-key \
-  --member="serviceAccount:personal-generic-server-run@${PROJECT}.iam.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor" --project=$PROJECT
-gcloud secrets add-iam-policy-binding personal-generic-server-discord-public-key \
-  --member="serviceAccount:personal-generic-server-run@${PROJECT}.iam.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor" --project=$PROJECT
+# 7. Let the runtime SA read all three secrets
+for secret in personal-generic-server-api-key personal-generic-server-discord-public-key personal-generic-server-github-dispatch-token; do
+  gcloud secrets add-iam-policy-binding $secret \
+    --member="serviceAccount:personal-generic-server-run@${PROJECT}.iam.gserviceaccount.com" \
+    --role="roles/secretmanager.secretAccessor" --project=$PROJECT
+done
 
 # 8. Optional: monthly spend alert (alert-only, NOT a hard cap — GCP
 #    has no built-in way to auto-stop billing without a separate,
@@ -118,7 +120,7 @@ gcloud run deploy personal-generic-server \
   --allow-unauthenticated \
   --service-account=personal-generic-server-run@${PROJECT}.iam.gserviceaccount.com \
   --build-service-account=projects/${PROJECT}/serviceAccounts/cloud-build-runner@${PROJECT}.iam.gserviceaccount.com \
-  --set-secrets=API_KEY=personal-generic-server-api-key:latest,DISCORD_PUBLIC_KEY=personal-generic-server-discord-public-key:latest
+  --set-secrets=API_KEY=personal-generic-server-api-key:latest,DISCORD_PUBLIC_KEY=personal-generic-server-discord-public-key:latest,GITHUB_DISPATCH_TOKEN=personal-generic-server-github-dispatch-token:latest
 
 # 10. In the Discord Developer Portal, set the Interactions Endpoint URL
 #     to the deployed URL + /discord/interactions (see "Discord app
@@ -136,7 +138,7 @@ gcloud run deploy personal-generic-server \
   --allow-unauthenticated \
   --service-account=personal-generic-server-run@trans-anchor-401618.iam.gserviceaccount.com \
   --build-service-account=projects/trans-anchor-401618/serviceAccounts/cloud-build-runner@trans-anchor-401618.iam.gserviceaccount.com \
-  --set-secrets=API_KEY=personal-generic-server-api-key:latest,DISCORD_PUBLIC_KEY=personal-generic-server-discord-public-key:latest
+  --set-secrets=API_KEY=personal-generic-server-api-key:latest,DISCORD_PUBLIC_KEY=personal-generic-server-discord-public-key:latest,GITHUB_DISPATCH_TOKEN=personal-generic-server-github-dispatch-token:latest
 ```
 
 Notes:

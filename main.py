@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import json
 import os
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from typing import Any
 
@@ -14,6 +16,10 @@ from pydantic import BaseModel
 
 API_KEY = os.environ["API_KEY"]
 DISCORD_PUBLIC_KEY = os.environ["DISCORD_PUBLIC_KEY"]
+GITHUB_DISPATCH_TOKEN = os.environ["GITHUB_DISPATCH_TOKEN"]
+
+GITHUB_REPO = "ma5638/automations-collections"
+BRIEFING_WORKFLOW_FILE = "claude-briefing.yml"
 
 app = FastAPI()
 db = firestore.Client()
@@ -190,6 +196,31 @@ def handle_task_command(data: dict) -> str:
     return f"Added task: {title}"
 
 
+def trigger_workflow_dispatch(workflow_file: str, ref: str = "main") -> None:
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{workflow_file}/dispatches"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps({"ref": ref}).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {GITHUB_DISPATCH_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "personal-generic-server",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        if response.status != 204:
+            raise RuntimeError(f"unexpected GitHub API status {response.status}")
+
+
+def handle_more_news_command() -> str:
+    try:
+        trigger_workflow_dispatch(BRIEFING_WORKFLOW_FILE)
+    except (urllib.error.HTTPError, urllib.error.URLError, RuntimeError) as e:
+        return f"Failed to trigger the briefing: {e}"
+    return "Kicking off a fresh threat briefing — it'll post here in a minute or two."
+
+
 @app.post("/discord/interactions")
 async def discord_interactions(request: Request):
     body = await request.json()
@@ -200,6 +231,8 @@ async def discord_interactions(request: Request):
         command_name = data.get("name", "")
         if command_name == "task":
             content = handle_task_command(data)
+        elif command_name == "more-news":
+            content = handle_more_news_command()
         else:
             content = COMMAND_RESPONSES.get(command_name, "Not implemented yet.")
         return {"type": 4, "data": {"content": content}}

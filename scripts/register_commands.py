@@ -9,6 +9,7 @@ ENV_FILE = REPO_ROOT / ".env"
 
 COMMANDS = [
     {"name": "hi", "description": "Say hi", "type": 1},
+    {"name": "more-news", "description": "Trigger a fresh cybersecurity threat briefing", "type": 1},
     {
         "name": "task",
         "description": "Manage the task board",
