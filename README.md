@@ -22,8 +22,8 @@ Two separate Secret Manager secrets, mapped 1:1 to env vars (no combined JSON bl
 
 | Secret Manager secret name | Env var | Value |
 |---|---|---|
-| `generic-server-x-api-key` | `API_KEY` | Random string. Callers send it as `Authorization: Bearer <value>` |
-| `generic-server-x-discord-public-key` | `DISCORD_PUBLIC_KEY` | Hex-encoded Ed25519 public key from the Discord Developer Portal (Application → General Information → Public Key) |
+| `personal-generic-server-api-key` | `API_KEY` | Random string. Callers send it as `Authorization: Bearer <value>` |
+| `personal-generic-server-discord-public-key` | `DISCORD_PUBLIC_KEY` | Hex-encoded Ed25519 public key from the Discord Developer Portal (Application → General Information → Public Key) |
 
 ## Deploy (manual — needs your GCP access)
 
@@ -32,15 +32,15 @@ Two separate Secret Manager secrets, mapped 1:1 to env vars (no combined JSON bl
 gcloud firestore databases create --location=<region>
 
 # Create the secrets (values only, never commit them)
-echo -n "<your-random-api-key>" | gcloud secrets create generic-server-x-api-key --data-file=-
-echo -n "<discord-public-key-hex>" | gcloud secrets create generic-server-x-discord-public-key --data-file=-
+echo -n "<your-random-api-key>" | gcloud secrets create personal-generic-server-api-key --data-file=-
+echo -n "<discord-public-key-hex>" | gcloud secrets create personal-generic-server-discord-public-key --data-file=-
 
 # Build and deploy
-gcloud run deploy generic-server-x \
+gcloud run deploy personal-generic-server \
   --source . \
   --region=<region> \
   --allow-unauthenticated \
-  --set-secrets=API_KEY=generic-server-x-api-key:latest,DISCORD_PUBLIC_KEY=generic-server-x-discord-public-key:latest
+  --set-secrets=API_KEY=personal-generic-server-api-key:latest,DISCORD_PUBLIC_KEY=personal-generic-server-discord-public-key:latest
 ```
 
 `--allow-unauthenticated` is required — Cloud Run's IAM auth is all-or-nothing per service, and Discord can't authenticate via Google IAM, so the whole service has to be network-public. Every route's own auth (API key or Discord signature) is what actually protects it.
@@ -51,12 +51,12 @@ After deploying, set the Cloud Run URL + `/discord/interactions` as the **Intera
 
 ```bash
 curl -s https://<cloud-run-url>/state/some-project/some-key \
-  -H "Authorization: Bearer ${GENERIC_SERVER_X_API_KEY}"
+  -H "Authorization: Bearer ${PERSONAL_GENERIC_SERVER_API_KEY}"
 
 curl -s -X POST https://<cloud-run-url>/state/some-project/some-key/append \
-  -H "Authorization: Bearer ${GENERIC_SERVER_X_API_KEY}" \
+  -H "Authorization: Bearer ${PERSONAL_GENERIC_SERVER_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{"items": ["https://example.com/a"], "max_items": 200}'
 ```
 
-`GENERIC_SERVER_X_API_KEY` would be stored as a GitHub Actions secret in each consuming repo, holding the same value as the `generic-server-x-api-key` Secret Manager secret above.
+`PERSONAL_GENERIC_SERVER_API_KEY` would be stored as a GitHub Actions secret in each consuming repo, holding the same value as the `personal-generic-server-api-key` Secret Manager secret above.
