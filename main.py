@@ -2,7 +2,6 @@ import hashlib
 import hmac
 import json
 import os
-import secrets
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
@@ -217,21 +216,13 @@ def trigger_workflow_dispatch(workflow_file: str, ref: str = "main", inputs: dic
             raise RuntimeError(f"unexpected GitHub API status {response.status}")
 
 
-def wrap_untrusted_instruction(text: str) -> str:
-    # A per-invocation random tag so untrusted content can't forge a
-    # matching closing tag to escape the delimiter — see the prompt in
-    # claude-briefing.yml for how this is treated on the receiving end.
-    tag = f"instruction-{secrets.token_hex(4)}"
-    return f"<{tag}>{text}</{tag}>"
-
-
 def handle_more_news_command(data: dict) -> str:
     options = {opt["name"]: opt["value"] for opt in data.get("options", [])}
     extra_instruction = options.get("instruction", "").strip()
 
-    inputs = {}
-    if extra_instruction:
-        inputs["extra_instruction"] = wrap_untrusted_instruction(extra_instruction)
+    # Passed through raw — claude-briefing.yml wraps it in a random
+    # <instruction-XXXXXXXX> tag itself before it reaches the prompt.
+    inputs = {"extra_instruction": extra_instruction} if extra_instruction else {}
 
     try:
         trigger_workflow_dispatch(BRIEFING_WORKFLOW_FILE, inputs=inputs)
