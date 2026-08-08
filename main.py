@@ -1,8 +1,13 @@
+import hashlib
 import hmac
+import json
 import os
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from google.cloud import firestore
 from nacl.exceptions import BadSignatureError
@@ -11,11 +16,16 @@ from pydantic import BaseModel
 
 API_KEY = os.environ["API_KEY"]
 DISCORD_PUBLIC_KEY = os.environ["DISCORD_PUBLIC_KEY"]
+GITHUB_DISPATCH_TOKEN = os.environ["GITHUB_DISPATCH_TOKEN"]
+
+GITHUB_REPO = "ma5638/automations-collections"
+BRIEFING_WORKFLOW_FILE = "claude-briefing.yml"
 
 app = FastAPI()
 db = firestore.Client()
 
 STATE_COLLECTION = "state"
+TASKS_COLLECTION = "tasks"
 
 
 def doc_id_for(namespace: str) -> str:
@@ -108,10 +118,122 @@ def append_state(namespace: str, body: AppendBody):
     return {"namespace": namespace, "added": added, "total": len(trimmed), "value": trimmed}
 
 
+class CreateTaskBody(BaseModel):
+    title: str
+    description: str = ""
+    priority: str = "normal"
+
+
+class UpdateTaskBody(BaseModel):
+    status: str
+
+
+def create_task(title: str, description: str = "", priority: str = "normal") -> dict:
+    doc_ref = db.collection(TASKS_COLLECTION).document()
+    task = {
+        "title": title,
+        "description": description,
+        "priority": priority,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "completed_at": None,
+    }
+    doc_ref.set(task)
+    return {"id": doc_ref.id, **task}
+
+
+def tasks_etag(tasks: list[dict]) -> str:
+    canonical = json.dumps(tasks, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+@app.post("/tasks")
+def create_task_route(body: CreateTaskBody):
+    return create_task(body.title, body.description, body.priority)
+
+
+@app.get("/tasks")
+def list_tasks(request: Request):
+    docs = db.collection(TASKS_COLLECTION).order_by("created_at").stream()
+    tasks = [{"id": doc.id, **doc.to_dict()} for doc in docs]
+    etag = tasks_etag(tasks)
+
+    if_none_match = request.headers.get("if-none-match", "").strip('"')
+    if if_none_match == etag:
+        return Response(status_code=304, headers={"ETag": f'"{etag}"'})
+
+    return JSONResponse(content={"tasks": tasks}, headers={"ETag": f'"{etag}"'})
+
+
+@app.patch("/tasks/{task_id}")
+def update_task(task_id: str, body: UpdateTaskBody):
+    doc_ref = db.collection(TASKS_COLLECTION).document(task_id)
+    if not doc_ref.get().exists:
+        raise HTTPException(404, "task not found")
+
+    updates: dict[str, Any] = {"status": body.status}
+    updates["completed_at"] = datetime.now(timezone.utc).isoformat() if body.status == "done" else None
+    doc_ref.update(updates)
+    return {"id": task_id, **doc_ref.get().to_dict()}
+
+
+COMMAND_RESPONSES = {
+    "hi": "hi",
+}
+
+
+def handle_task_command(data: dict) -> str:
+    subcommand = (data.get("options") or [{}])[0]
+    if subcommand.get("name") != "add":
+        return "Unknown /task subcommand."
+
+    sub_options = {opt["name"]: opt["value"] for opt in subcommand.get("options", [])}
+    title = sub_options.get("text", "").strip()
+    if not title:
+        return "Task text can't be empty."
+
+    create_task(title)
+    return f"Added task: {title}"
+
+
+def trigger_workflow_dispatch(workflow_file: str, ref: str = "main") -> None:
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{workflow_file}/dispatches"
+    request = urllib.request.Request(
+        url,
+        data=json.dumps({"ref": ref}).encode(),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {GITHUB_DISPATCH_TOKEN}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "personal-generic-server",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=10) as response:
+        if response.status != 204:
+            raise RuntimeError(f"unexpected GitHub API status {response.status}")
+
+
+def handle_more_news_command() -> str:
+    try:
+        trigger_workflow_dispatch(BRIEFING_WORKFLOW_FILE)
+    except (urllib.error.HTTPError, urllib.error.URLError, RuntimeError) as e:
+        return f"Failed to trigger the briefing: {e}"
+    return "Kicking off a fresh threat briefing — it'll post here in a minute or two."
+
+
 @app.post("/discord/interactions")
 async def discord_interactions(request: Request):
     body = await request.json()
     if body.get("type") == 1:  # PING, sent by Discord to verify the endpoint URL
         return {"type": 1}  # PONG
-    # No slash commands designed yet — placeholder response.
+    if body.get("type") == 2:  # APPLICATION_COMMAND
+        data = body.get("data", {})
+        command_name = data.get("name", "")
+        if command_name == "task":
+            content = handle_task_command(data)
+        elif command_name == "more-news":
+            content = handle_more_news_command()
+        else:
+            content = COMMAND_RESPONSES.get(command_name, "Not implemented yet.")
+        return {"type": 4, "data": {"content": content}}
     return {"type": 4, "data": {"content": "Not implemented yet."}}
