@@ -9,7 +9,20 @@ ENV_FILE = REPO_ROOT / ".env"
 
 COMMANDS = [
     {"name": "hi", "description": "Say hi", "type": 1},
-    {"name": "more-news", "description": "Trigger a fresh cybersecurity threat briefing", "type": 1},
+    {
+        "name": "more-news",
+        "description": "Trigger a fresh cybersecurity threat briefing",
+        "type": 1,
+        "options": [
+            {
+                "name": "instruction",
+                "description": "Optional note to bias this briefing (e.g. 'focus on ransomware')",
+                "type": 3,  # STRING
+                "required": False,
+                "max_length": 300,
+            }
+        ],
+    },
     {
         "name": "task",
         "description": "Manage the task board",
@@ -26,6 +39,24 @@ COMMANDS = [
                         "type": 3,  # STRING
                         "required": True,
                     }
+                ],
+            }
+        ],
+    },
+    {
+        "name": "task-list",
+        "description": "List tasks from the task board",
+        "type": 1,
+        "options": [
+            {
+                "name": "status",
+                "description": "Filter by status (default: pending)",
+                "type": 3,  # STRING
+                "required": False,
+                "choices": [
+                    {"name": "pending", "value": "pending"},
+                    {"name": "done", "value": "done"},
+                    {"name": "all", "value": "all"},
                 ],
             }
         ],

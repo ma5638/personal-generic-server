@@ -196,11 +196,14 @@ def handle_task_command(data: dict) -> str:
     return f"Added task: {title}"
 
 
-def trigger_workflow_dispatch(workflow_file: str, ref: str = "main") -> None:
+def trigger_workflow_dispatch(workflow_file: str, ref: str = "main", inputs: dict | None = None) -> None:
     url = f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/{workflow_file}/dispatches"
+    payload: dict[str, Any] = {"ref": ref}
+    if inputs:
+        payload["inputs"] = inputs
     request = urllib.request.Request(
         url,
-        data=json.dumps({"ref": ref}).encode(),
+        data=json.dumps(payload).encode(),
         method="POST",
         headers={
             "Authorization": f"Bearer {GITHUB_DISPATCH_TOKEN}",
@@ -213,12 +216,44 @@ def trigger_workflow_dispatch(workflow_file: str, ref: str = "main") -> None:
             raise RuntimeError(f"unexpected GitHub API status {response.status}")
 
 
-def handle_more_news_command() -> str:
+def handle_more_news_command(data: dict) -> str:
+    options = {opt["name"]: opt["value"] for opt in data.get("options", [])}
+    extra_instruction = options.get("instruction", "").strip()
+
+    # Passed through raw — claude-briefing.yml wraps it in a random
+    # <instruction-XXXXXXXX> tag itself before it reaches the prompt.
+    inputs = {"extra_instruction": extra_instruction} if extra_instruction else {}
+
     try:
-        trigger_workflow_dispatch(BRIEFING_WORKFLOW_FILE)
+        trigger_workflow_dispatch(BRIEFING_WORKFLOW_FILE, inputs=inputs)
     except (urllib.error.HTTPError, urllib.error.URLError, RuntimeError) as e:
         return f"Failed to trigger the briefing: {e}"
+
+    if extra_instruction:
+        return "Kicking off a fresh threat briefing with your note — it'll post here in a minute or two."
     return "Kicking off a fresh threat briefing — it'll post here in a minute or two."
+
+
+def handle_task_list_command(data: dict) -> str:
+    options = {opt["name"]: opt["value"] for opt in data.get("options", [])}
+    status_filter = options.get("status", "pending")
+
+    docs = db.collection(TASKS_COLLECTION).order_by("created_at").stream()
+    tasks = [{"id": doc.id, **doc.to_dict()} for doc in docs]
+    if status_filter != "all":
+        tasks = [t for t in tasks if t.get("status") == status_filter]
+
+    if not tasks:
+        return "No tasks." if status_filter == "all" else f"No {status_filter} tasks."
+
+    limit = 15
+    lines = [
+        f"[{'x' if t.get('status') == 'done' else ' '}] `{t['id'][:8]}` ({t.get('priority', 'normal')}) {t['title']}"
+        for t in tasks[:limit]
+    ]
+    if len(tasks) > limit:
+        lines.append(f"...and {len(tasks) - limit} more.")
+    return "\n".join(lines)
 
 
 @app.post("/discord/interactions")
@@ -231,8 +266,10 @@ async def discord_interactions(request: Request):
         command_name = data.get("name", "")
         if command_name == "task":
             content = handle_task_command(data)
+        elif command_name == "task-list":
+            content = handle_task_list_command(data)
         elif command_name == "more-news":
-            content = handle_more_news_command()
+            content = handle_more_news_command(data)
         else:
             content = COMMAND_RESPONSES.get(command_name, "Not implemented yet.")
         return {"type": 4, "data": {"content": content}}
